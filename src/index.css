@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-paper: #FBF9F5;
+  --color-paper-warm: #F4F0E8;
+  --color-ink: #0F1B2D;
+  --color-ink-muted: #4A5568;
+  --color-rule: #E4DFD4;
+  --color-cobalt: #1D4ED8;
+  --color-cobalt-dark: #1E40AF;
+}
+
+@layer base {
+  html {
+    background-color: #FBF9F5;
+    color: #0F1B2D;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #FBF9F5;
+    color: #0F1B2D;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: var(--font-serif);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle editorial highlighter-marker styling for verified quotes */
+.quote-mark-confirmed {
+  background-color: rgba(21, 128, 61, 0.13);
+  border-bottom: 2px solid rgba(21, 128, 61, 0.45);
+  border-radius: 2px;
+  padding: 0.05em 0.12em;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.quote-mark-confirmed-active {
+  background-color: rgba(21, 128, 61, 0.28);
+  border-bottom: 2px solid #15803D;
+  box-shadow: 0 0 0 2px rgba(21, 128, 61, 0.25);
+}
+
+.quote-mark-unclear {
+  background-color: rgba(217, 119, 6, 0.16);
+  border-bottom: 2px solid rgba(180, 83, 9, 0.45);
+  border-radius: 2px;
+  padding: 0.05em 0.12em;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.quote-mark-unclear-active {
+  background-color: rgba(217, 119, 6, 0.34);
+  border-bottom: 2px solid #B45309;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
