@@ -1,37 +1,25 @@
 import type {
   AnalysisResult,
   BriefFields,
+  ChecklistGroup,
+  ChecklistItem,
   HighlightSpan,
   ReviewItem,
   TextSegment,
   UniversalFieldKey,
 } from '../types/brief.ts';
 
+export const MIN_QUOTE_WORDS = 3;
+
 export const UNIVERSAL_FIELDS: { key: UniversalFieldKey; label: string }[] = [
   { key: 'deliverable', label: 'Deliverable' },
-  { key: 'scope', label: 'Scope / Quantity' },
-  { key: 'requirements', label: 'Requirements / Constraints' },
+  { key: 'scope', label: 'Scope' },
+  { key: 'requirements', label: 'Requirements' },
   { key: 'deadline', label: 'Deadline' },
   { key: 'budget', label: 'Budget' },
-  { key: 'materials', label: 'Materials / Content' },
-  { key: 'revisions', label: 'Revisions & Approval' },
+  { key: 'materials', label: 'Materials supplied by' },
+  { key: 'revisions', label: 'Revisions and approval' },
   { key: 'definitionOfDone', label: 'Definition of done' },
-];
-
-export const VAGUE_WORDS_LIST = [
-  'modern',
-  'simple',
-  'asap',
-  'quickly',
-  'soon',
-  'professional',
-  'nice',
-  'fun',
-  'clean',
-  'affordable',
-  'maybe',
-  'later',
-  'flexible',
 ];
 
 const TO_BE_CONFIRMED = 'To be confirmed';
@@ -48,6 +36,12 @@ function normalizeChar(ch: string): string {
   return ch.toLowerCase();
 }
 
+export function countQuoteWords(quote: string): number {
+  const cleaned = quote.trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter((token) => /[a-z0-9\p{L}\p{N}]/iu.test(token)).length;
+}
+
 /**
  * Normalizes whitespace and character casing while tracking every character's
  * original string index so verified quotes highlight accurately in the raw text.
@@ -55,7 +49,7 @@ function normalizeChar(ch: string): string {
 export function normalizeWithIndexMap(raw: string): NormalizedWithMap {
   let normalized = '';
   const indexMap: number[] = [];
-  let inWhitespace = true; // trims leading whitespace
+  let inWhitespace = true;
 
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
@@ -128,52 +122,89 @@ export function findVerifiedQuoteInText(
   };
 }
 
-function inferUniversalKey(fieldName: string): UniversalFieldKey | null {
-  const lower = fieldName.toLowerCase();
-  if (lower.includes('deliverable') || lower.includes('project')) {
+function inferUniversalKey(pointText: string): UniversalFieldKey | null {
+  const lower = pointText.toLowerCase();
+  if (lower.includes('website for') || lower.includes('logo for') || lower.includes('party for') || lower.includes('deliverable') || lower.includes('project')) {
     return 'deliverable';
   }
-  if (lower.includes('scope') || lower.includes('quantity') || lower.includes('pages')) {
+  if (lower.includes('page') || lower.includes('scope') || lower.includes('quantity') || lower.includes('guests') || lower.includes('online ordering')) {
     return 'scope';
   }
-  if (lower.includes('requirement') || lower.includes('constraint')) {
+  if (lower.includes('style') || lower.includes('requirement') || lower.includes('constraint') || lower.includes('hosting') || lower.includes('domain') || lower.includes('payment')) {
     return 'requirements';
   }
-  if (lower.includes('deadline') || lower.includes('timeline') || lower.includes('launch') || lower.includes('date')) {
+  if (lower.includes('deadline') || lower.includes('launch') || lower.includes('before ') || lower.includes('next week') || lower.includes('timeline') || lower.includes('speed')) {
     return 'deadline';
   }
   if (lower.includes('budget') || lower.includes('price') || lower.includes('cost')) {
     return 'budget';
   }
-  if (lower.includes('material') || lower.includes('content') || lower.includes('photo') || lower.includes('copy')) {
+  if (lower.includes('photo') || lower.includes('material') || lower.includes('content') || lower.includes('menu text') || lower.includes('copy')) {
     return 'materials';
   }
   if (lower.includes('revision') || lower.includes('approv')) {
     return 'revisions';
   }
-  if (lower.includes('definition of done') || lower.includes('done') || lower.includes('acceptance')) {
+  if (lower.includes('definition of done') || lower.includes('acceptance')) {
     return 'definitionOfDone';
   }
   return null;
 }
 
-const KEY_TO_BRIEF_FIELD: Record<UniversalFieldKey, keyof BriefFields> = {
-  deliverable: 'deliverables',
-  scope: 'scopeQuantity',
-  requirements: 'requirements',
-  deadline: 'deadline',
-  budget: 'budget',
-  materials: 'materialsSuppliedBy',
-  revisions: 'revisionsAndApproval',
-  definitionOfDone: 'definitionOfDone',
-};
+function buildChecklistFromItems(
+  items: ReviewItem[],
+  existingChecklist?: ChecklistItem[],
+): ChecklistItem[] {
+  const existingByText = new Map<string, ChecklistItem>();
+  for (const c of existingChecklist ?? []) {
+    existingByText.set(c.text.toLowerCase(), c);
+  }
+
+  const result: ChecklistItem[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    let group: ChecklistGroup = 'still_to_decide';
+    let text = item.actionLabel?.trim() || item.point;
+
+    if (item.status === 'clear') {
+      group = 'must_have';
+    } else if (item.status === 'unclear') {
+      group = 'needs_confirmation';
+      if (!text.toLowerCase().includes('to be confirmed')) {
+        text = `${text} — To be confirmed`;
+      }
+    } else {
+      group = 'still_to_decide';
+      if (!text.toLowerCase().includes('to be confirmed')) {
+        text = `${text} — To be confirmed`;
+      }
+    }
+
+    const dedupeKey = `${group}:${text.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const prev = existingByText.get(text.toLowerCase());
+    result.push({
+      id: `chk-${item.id}`,
+      group,
+      text,
+      checked: prev ? prev.checked : false,
+      sourceQuote: item.status === 'clear' ? item.quote : undefined,
+    });
+  }
+
+  return result;
+}
 
 /**
  * Code-level Golden Rule verifier:
- * 1. Checks every Confirmed and Unclear item's quote against originalText (and replyText).
- * 2. Downgrades any unverified quote item to `missing` with `"quote not verified"` and removes the unverified quote.
- * 3. Ensures unconfirmed universal fields in `brief` say `"To be confirmed"`.
- * 4. Computes exact verified quote counts and 0..8 brief health score.
+ * 1. Checks every Clear and Unclear point's quote against originalText (and replyText).
+ * 2. Requires every quote to be at least 3 words and verbatim in the source text.
+ * 3. Downgrades any failed or <3-word quote to `missing` with `"quote not verified"` and removes the quote.
+ * 4. Ensures unconfirmed universal fields in `brief` say `"To be confirmed"`.
+ * 5. Ensures checklist Must Have items come strictly from verified Clear points.
  */
 export function verifyAnalysisResult(
   raw: AnalysisResult,
@@ -185,7 +216,7 @@ export function verifyAnalysisResult(
   let downgradedCount = 0;
 
   const verifiedItems: ReviewItem[] = raw.items.map((item) => {
-    const universalKey = item.universalKey ?? inferUniversalKey(item.field);
+    const universalKey = item.universalKey ?? inferUniversalKey(item.point);
 
     if (item.status === 'missing') {
       return {
@@ -210,6 +241,10 @@ export function verifyAnalysisResult(
         ? 'original'
         : undefined;
 
+    const primaryWordCount = primaryMatch.found
+      ? countQuoteWords(primaryMatch.matchedText)
+      : 0;
+
     let secondaryOk = true;
     let secondaryMatchedText = item.secondaryQuote;
     let secondarySource: 'original' | 'reply' | undefined;
@@ -220,7 +255,7 @@ export function verifyAnalysisResult(
         : { found: false, start: -1, end: -1, matchedText: '' };
       const secOrig = findVerifiedQuoteInText(item.secondaryQuote, originalText);
       const secMatch = secReply.found ? secReply : secOrig;
-      if (!secMatch.found) {
+      if (!secMatch.found || countQuoteWords(secMatch.matchedText) < MIN_QUOTE_WORDS) {
         secondaryOk = false;
       } else {
         secondaryMatchedText = secMatch.matchedText;
@@ -228,9 +263,12 @@ export function verifyAnalysisResult(
       }
     }
 
-    if (!primaryMatch.found || !secondaryOk) {
+    if (!primaryMatch.found || primaryWordCount < MIN_QUOTE_WORDS || !secondaryOk) {
       downgradedCount += 1;
-      const baseReason = item.reason?.trim() ? `${item.reason.trim()} ` : '';
+      const reasonDetail = !primaryMatch.found
+        ? 'Quote not found verbatim in the client text.'
+        : `Quote had fewer than ${MIN_QUOTE_WORDS} words.`;
+      const baseWhy = item.why?.trim() ? `${item.why.trim()} ` : '';
       return {
         ...item,
         universalKey,
@@ -239,7 +277,7 @@ export function verifyAnalysisResult(
         secondaryQuote: undefined,
         quoteVerified: false,
         unverifiedNotice: 'quote not verified',
-        reason: `${baseReason}(Downgraded: quote not verified in the client text.)`,
+        why: `${baseWhy}(quote not verified: ${reasonDetail})`,
       };
     }
 
@@ -256,79 +294,63 @@ export function verifyAnalysisResult(
     };
   });
 
-  // Compute which of the 8 universal fields have at least one verified Confirmed item
-  const confirmedKeys = new Set<UniversalFieldKey>();
+  // Compute which of the 8 universal fields have at least one verified Clear point
+  const clearKeys = new Set<UniversalFieldKey>();
   for (const item of verifiedItems) {
-    if (item.status === 'confirmed' && item.universalKey) {
-      confirmedKeys.add(item.universalKey);
+    if (item.status === 'clear' && item.universalKey) {
+      clearKeys.add(item.universalKey);
     }
   }
 
-  // Enforce "To be confirmed" on unconfirmed brief fields
   const sanitizedBrief: BriefFields = {
-    project: raw.brief.project?.trim() || TO_BE_CONFIRMED,
-    deliverables: confirmedKeys.has('deliverable')
+    project: clearKeys.has('deliverable')
+      ? raw.brief.project?.trim() || TO_BE_CONFIRMED
+      : TO_BE_CONFIRMED,
+    deliverables: clearKeys.has('deliverable')
       ? raw.brief.deliverables?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    scopeQuantity: confirmedKeys.has('scope')
-      ? raw.brief.scopeQuantity?.trim() || TO_BE_CONFIRMED
+    scope: clearKeys.has('scope')
+      ? raw.brief.scope?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    requirements: confirmedKeys.has('requirements')
+    requirements: clearKeys.has('requirements')
       ? raw.brief.requirements?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    deadline: confirmedKeys.has('deadline')
+    deadline: clearKeys.has('deadline')
       ? raw.brief.deadline?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    budget: confirmedKeys.has('budget')
+    budget: clearKeys.has('budget')
       ? raw.brief.budget?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    materialsSuppliedBy: confirmedKeys.has('materials')
+    materialsSuppliedBy: clearKeys.has('materials')
       ? raw.brief.materialsSuppliedBy?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    revisionsAndApproval: confirmedKeys.has('revisions')
+    revisionsAndApproval: clearKeys.has('revisions')
       ? raw.brief.revisionsAndApproval?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
-    definitionOfDone: confirmedKeys.has('definitionOfDone')
+    definitionOfDone: clearKeys.has('definitionOfDone')
       ? raw.brief.definitionOfDone?.trim() || TO_BE_CONFIRMED
       : TO_BE_CONFIRMED,
   };
 
-  // Ensure Project field never invents details if deliverable is unconfirmed and project matches empty
-  if (!confirmedKeys.has('deliverable') && !verifiedItems.some((i) => i.status === 'confirmed')) {
-    sanitizedBrief.project = TO_BE_CONFIRMED;
-  }
-
-  // Verify deliverable checklist items only come from confirmed sources
-  const verifiedChecklist = (raw.deliverablesChecklist || []).filter((entry) => {
-    if (!entry.sourceQuote?.trim()) return false;
-    const inOrig = findVerifiedQuoteInText(entry.sourceQuote, originalText).found;
-    const inReply = replyText
-      ? findVerifiedQuoteInText(entry.sourceQuote, replyText).found
-      : false;
-    return inOrig || inReply;
-  });
-
-  // Also cross-check each universal key map if any confirmed field exists
-  void KEY_TO_BRIEF_FIELD;
+  const checklist = buildChecklistFromItems(verifiedItems, raw.checklist);
 
   return {
     ...raw,
     items: verifiedItems,
     brief: sanitizedBrief,
-    deliverablesChecklist: verifiedChecklist,
+    checklist,
     verification: {
       verifiedCount,
       attemptedCount,
       downgradedCount,
     },
-    confirmedUniversalCount: confirmedKeys.size,
+    confirmedUniversalCount: clearKeys.size,
   };
 }
 
 /**
- * Builds React-ready text segments for highlighting verified quotes inside `sourceText`.
- * Uses boundary splitting so overlapping spans (e.g. a confirmed phrase containing
- * a flagged vague word) both remain interactively linkable and highlightable.
+ * Builds React-ready text segments for highlighting verified whole-phrase quotes
+ * inside `sourceText` ('original' or 'reply').
  */
 export function buildHighlightedSegments(
   sourceText: string,
@@ -344,28 +366,28 @@ export function buildHighlightedSegments(
 
     if (item.quote && item.quoteSource === targetSource) {
       const match = findVerifiedQuoteInText(item.quote, sourceText);
-      if (match.found) {
+      if (match.found && countQuoteWords(match.matchedText) >= MIN_QUOTE_WORDS) {
         spans.push({
           start: match.start,
           end: match.end,
           itemId: item.id,
           status: item.status,
           quote: match.matchedText,
-          field: item.field,
+          point: item.point,
         });
       }
     }
 
     if (item.secondaryQuote && item.secondaryQuoteSource === targetSource) {
       const secMatch = findVerifiedQuoteInText(item.secondaryQuote, sourceText);
-      if (secMatch.found) {
+      if (secMatch.found && countQuoteWords(secMatch.matchedText) >= MIN_QUOTE_WORDS) {
         spans.push({
           start: secMatch.start,
           end: secMatch.end,
           itemId: item.id,
           status: item.status,
           quote: secMatch.matchedText,
-          field: item.field,
+          point: item.point,
         });
       }
     }
@@ -389,7 +411,6 @@ export function buildHighlightedSegments(
     if (start >= end) continue;
 
     const covering = spans.filter((s) => s.start <= start && s.end >= end);
-    // Order so shorter/more specific spans and unclear spans come first for default styling
     covering.sort((a, b) => {
       if (a.status !== b.status) {
         return a.status === 'unclear' ? -1 : 1;
@@ -406,10 +427,6 @@ export function buildHighlightedSegments(
   return segments;
 }
 
-/**
- * Deterministic helper to detect obvious common contradictions (e.g., "5 pages" vs "single page")
- * as a safety net alongside the AI's contradiction detection.
- */
 export function detectCommonContradictions(text: string): string[] {
   const lower = text.toLowerCase();
   const warnings: string[] = [];

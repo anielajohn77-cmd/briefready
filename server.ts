@@ -4,7 +4,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type { AnalysisResult, ProjectType, ReviewStatus, UniversalFieldKey } from './src/types/brief.ts';
+import type {
+  AnalysisResult,
+  ProjectType,
+  ReviewStatus,
+  UniversalFieldKey,
+} from './src/types/brief.ts';
 import {
   detectCommonContradictions,
   verifyAnalysisResult,
@@ -49,49 +54,63 @@ const analysisResponseSchema = {
     items: {
       type: Type.ARRAY,
       description:
-        'Review items covering all 8 universal fields plus any flagged vague words or contradictions.',
+        'Whole, self-explanatory points grouped by clear (max 6), unclear (max 6), and missing (max 8). Never split sentences into fragments.',
       items: {
         type: Type.OBJECT,
         properties: {
-          field: {
+          point: {
             type: Type.STRING,
             description:
-              'Human-readable field name, e.g., Deliverable, Scope / Quantity, Deadline, Budget, Vague phrasing, Contradiction.',
+              'A complete, self-explanatory plain-English point (e.g. "Website for a bakery", "Website style (\'modern\', \'simple and professional\')", "Budget"). Never a sentence fragment.',
           },
           universalKey: {
             type: Type.STRING,
             description:
-              'One of: deliverable, scope, requirements, deadline, budget, materials, revisions, definitionOfDone, or empty string if this is an extra vague-word/contradiction card.',
+              'One of: deliverable, scope, requirements, deadline, budget, materials, revisions, definitionOfDone, or empty string.',
           },
           status: {
             type: Type.STRING,
-            description: 'Must be confirmed, unclear, or missing.',
+            description: 'Must be clear, unclear, or missing.',
           },
           quote: {
             type: Type.STRING,
             description:
-              'EXACT verbatim substring copied from the client text for confirmed or unclear items. Empty string for missing items.',
+              'EXACT verbatim phrase of AT LEAST 3 WORDS copied directly from the client text for clear or unclear items. Empty string for missing items.',
           },
           secondaryQuote: {
             type: Type.STRING,
             description:
-              'For contradictions only: the second conflicting verbatim substring from the client text.',
+              'Optional second verbatim phrase of at least 3 words (for contradictions or combined style phrases).',
           },
-          reason: {
+          why: {
             type: Type.STRING,
             description:
-              'Brief, plain-language explanation of why this is confirmed, unclear, or missing.',
+              'One short plain-English sentence explaining why this is clear, what is vague, or why it matters.',
+          },
+          question: {
+            type: Type.STRING,
+            description:
+              'For unclear or missing items: one full, polite, ready-to-send question for the client. Empty string for clear items.',
+          },
+          questionPriority: {
+            type: Type.INTEGER,
+            description: '1 (Ask first), 2 (Ask next), or 3 (Nice to know).',
+          },
+          resolvesField: {
+            type: Type.STRING,
+            description: 'Short gap tag this question resolves (e.g. "Budget", "Online ordering").',
+          },
+          actionLabel: {
+            type: Type.STRING,
+            description:
+              'Short action wording for the checklist (e.g. "Build bakery website", "Confirm online ordering").',
           },
           isContradiction: {
             type: Type.BOOLEAN,
             description: 'True only if this item flags conflicting statements.',
           },
-          isVagueWord: {
-            type: Type.BOOLEAN,
-            description: 'True if this item flags a vague word or phrase.',
-          },
         },
-        required: ['field', 'status', 'quote', 'reason'],
+        required: ['point', 'status', 'quote', 'why'],
       },
     },
     brief: {
@@ -99,7 +118,7 @@ const analysisResponseSchema = {
       properties: {
         project: { type: Type.STRING },
         deliverables: { type: Type.STRING },
-        scopeQuantity: { type: Type.STRING },
+        scope: { type: Type.STRING },
         requirements: { type: Type.STRING },
         deadline: { type: Type.STRING },
         budget: { type: Type.STRING },
@@ -110,7 +129,7 @@ const analysisResponseSchema = {
       required: [
         'project',
         'deliverables',
-        'scopeQuantity',
+        'scope',
         'requirements',
         'deadline',
         'budget',
@@ -119,44 +138,24 @@ const analysisResponseSchema = {
         'definitionOfDone',
       ],
     },
-    deliverablesChecklist: {
-      type: Type.ARRAY,
-      description:
-        'Checklist items built ONLY from explicitly confirmed deliverables. Empty array if none are confirmed.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          text: {
-            type: Type.STRING,
-            description: 'Concrete confirmed deliverable item.',
-          },
-          sourceQuote: {
-            type: Type.STRING,
-            description:
-              'Exact verbatim quote from the client text confirming this deliverable.',
-          },
-        },
-        required: ['text', 'sourceQuote'],
-      },
-    },
     questions: {
       type: Type.ARRAY,
       description:
-        'Prioritised list (priority 1, 2, or 3) of short follow-up questions to resolve unclear and missing points, including 1-2 project-type-aware questions.',
+        'Prioritised list of full, polite, ready-to-send questions (priority 1, 2, or 3), including 1-2 project-type-aware questions.',
       items: {
         type: Type.OBJECT,
         properties: {
           priority: {
             type: Type.INTEGER,
-            description: '1 (highest/blocker), 2 (important), or 3 (polish/nice-to-have).',
+            description: '1 (Ask first), 2 (Ask next), or 3 (Nice to know).',
           },
           question: {
             type: Type.STRING,
-            description: 'Clear, polite question ready to send to the client.',
+            description: 'Full, polite, ready-to-send sentence.',
           },
           resolvesField: {
             type: Type.STRING,
-            description: 'The missing or unclear item this question resolves.',
+            description: 'Short tag showing which gap it resolves (e.g. "Budget").',
           },
           isProjectTypeSpecific: {
             type: Type.BOOLEAN,
@@ -170,7 +169,7 @@ const analysisResponseSchema = {
     whatChanged: {
       type: Type.ARRAY,
       description:
-        'Only when updating with a client reply: list of fields that changed status from v1 to v2.',
+        'Only when updating with a client reply: list of points that changed status from v1 to v2.',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -194,7 +193,6 @@ const analysisResponseSchema = {
     'projectType',
     'items',
     'brief',
-    'deliverablesChecklist',
     'questions',
     'vagueWordsFound',
     'contradictionsFound',
@@ -202,32 +200,49 @@ const analysisResponseSchema = {
 };
 
 const SYSTEM_INSTRUCTION = `You are BriefReady, an editorial project-scoping analyst.
-Your GOLDEN RULE: Never present assumptions as facts.
+Never split a sentence into fragments. Each point must be a complete, self-explanatory requirement. Never invent details the client did not write.
 
 Rules you MUST follow strictly:
-1. Respond ONLY with JSON matching the provided schema. Never output extra prose.
-2. Only details the client explicitly wrote may be marked "confirmed". Never invent or guess a deadline, budget, quantity, feature, tool, or approver.
-3. Every "confirmed" and "unclear" item MUST include an exact, verbatim substring "quote" copied character-for-character from the client's message (or follow-up reply). Do NOT paraphrase quotes.
-4. For every missing detail, set status to "missing", quote to "", and write "To be confirmed" in the corresponding brief field.
-5. Check ALL 8 universal fields for EVERY project type (websites, logos/design, events, video, translation, etc.):
-   - deliverable (universalKey: "deliverable")
-   - scope (universalKey: "scope")
-   - requirements (universalKey: "requirements")
-   - deadline (universalKey: "deadline")
-   - budget (universalKey: "budget")
-   - materials (universalKey: "materials")
-   - revisions (universalKey: "revisions")
-   - definitionOfDone (universalKey: "definitionOfDone")
-6. Flag vague words as "unclear" items with exact quotes whenever present: modern, simple, ASAP, quickly, soon, professional, nice, fun, clean, affordable, maybe, later, flexible (or equivalents in other languages). Note: if a sentence confirms a deliverable like "a modern website", confirm the deliverable AND separately flag "modern" as unclear.
-7. Contradiction detection: if two parts of the message conflict (e.g. "5 pages" and "single page", or conflicting dates/budgets), add an "unclear" item with isContradiction=true, putting one phrase in "quote" and the conflicting phrase in "secondaryQuote".
-8. Deliverables checklist: include items ONLY for explicitly confirmed deliverables, each backed by an exact "sourceQuote". If nothing is confirmed (e.g. gibberish or too vague), return an empty checklist [].
-9. Prioritised questions (priority 1, 2, or 3): generate concise, polite questions resolving each gap, plus 1-2 project-type-aware questions (e.g. file formats/vector sources for design; venue/guest count/catering for events; hosting/domain/CMS for web; runtime/aspect ratio/captions for video; source language/word count/glossary for translation).
-10. Language handling: If the client message is in a non-English language, write field labels, reasons, brief summaries, and questions in that same language (while keeping verbatim quotes from the source text, and keeping status values strictly "confirmed" | "unclear" | "missing").
-11. If the input is gibberish or meaningless characters, return 0 confirmed items, mark all universal fields "missing", set all brief fields to "To be confirmed", and explain in languageNote that the message could not be understood without guessing.`;
+1. Respond ONLY with JSON matching the schema. Never output extra prose.
+2. Work with WHOLE POINTS, never tiny word fragments:
+   - Write each "point" as a complete, clear plain-English phrase or sentence (for example: "Website for a bakery", "Menu page and contact page", "Launch before 1 November", "Client will send photos").
+   - Merge duplicates. Keep lists concise: max 6 Clear points, max 6 Unclear points, max 8 Missing points.
+3. Quote rule (CRITICAL):
+   - Every "clear" and "unclear" item MUST include a verbatim "quote" of AT LEAST 3 WORDS copied character-for-character from the client's message (or reply).
+   - NEVER output a 1-word or 2-word quote like "modern", "later", or "I want to". Expand the quote to the full meaningful phrase of 3+ words containing it (for example: "a modern website for my bakery", "I will send the photos later", "I want it simple and professional").
+   - For "missing" items, set "quote" to "".
+4. Vague words rule:
+   - Do NOT turn individual vague words (modern, simple, quickly, ASAP, professional, soon, maybe, later, nice, fun, clean, affordable, flexible) into separate standalone cards.
+   - Attach them to the requirement or decision point they belong to! Example: point: "Website style ('modern', 'simple and professional')", status: "unclear", quote: "I want it simple and professional", why: "'modern', 'simple', and 'professional' can mean very different visual styles."
+5. Universal fields to check across ANY project type (websites, logos, events, video, translation):
+   - Deliverable (universalKey: "deliverable")
+   - Scope (universalKey: "scope")
+   - Requirements (universalKey: "requirements")
+   - Deadline (universalKey: "deadline")
+   - Budget (universalKey: "budget")
+   - Materials supplied by (universalKey: "materials")
+   - Revisions and approval (universalKey: "revisions")
+   - Definition of done (universalKey: "definitionOfDone")
+   Write "To be confirmed" in any brief field not clearly confirmed.
+6. Contradiction detection:
+   - If two parts of the message conflict (e.g. "5 pages" and "single page"), add an "unclear" point with isContradiction=true, quoting both full 3+ word phrases in "quote" and "secondaryQuote".
+7. Questions:
+   - Every "unclear" and "missing" item should map to a full, polite, ready-to-send question in "questions" (priority 1 = Ask first, 2 = Ask next, 3 = Nice to know), with a short "resolvesField" tag (e.g. "Budget", "Online ordering").
+   - Include 1-2 project-type-aware questions tailored to web, design, event, video, or translation.
+8. Language handling:
+   - If the client request is in a non-English language, write points, reasons, brief summaries, and questions in that same language while keeping verbatim 3+ word quotes from the client text and status values strictly "clear" | "unclear" | "missing".
+9. Gibberish or empty-meaning input:
+   - Return 0 clear points, mark missing universal fields, set all brief fields to "To be confirmed", and explain in languageNote that the message could not be understood without guessing.`;
 
 function sanitizeProjectType(val: string): ProjectType {
   const lower = (val || '').toLowerCase();
-  if (lower === 'web' || lower === 'design' || lower === 'event' || lower === 'video' || lower === 'translation') {
+  if (
+    lower === 'web' ||
+    lower === 'design' ||
+    lower === 'event' ||
+    lower === 'video' ||
+    lower === 'translation'
+  ) {
     return lower;
   }
   return 'other';
@@ -235,9 +250,8 @@ function sanitizeProjectType(val: string): ProjectType {
 
 function sanitizeStatus(val: string): ReviewStatus {
   const lower = (val || '').toLowerCase();
-  if (lower === 'confirmed' || lower === 'unclear' || lower === 'missing') {
-    return lower;
-  }
+  if (lower === 'clear' || lower === 'confirmed') return 'clear';
+  if (lower === 'unclear') return 'unclear';
   return 'missing';
 }
 
@@ -268,9 +282,12 @@ async function createApp() {
 
   app.post('/api/analyze', async (req, res) => {
     try {
-      const requestText = typeof req.body?.requestText === 'string' ? req.body.requestText.trim() : '';
-      const replyText = typeof req.body?.replyText === 'string' ? req.body.replyText.trim() : '';
-      const previousVersion = typeof req.body?.previousVersion === 'number' ? req.body.previousVersion : 1;
+      const requestText =
+        typeof req.body?.requestText === 'string' ? req.body.requestText.trim() : '';
+      const replyText =
+        typeof req.body?.replyText === 'string' ? req.body.replyText.trim() : '';
+      const previousVersion =
+        typeof req.body?.previousVersion === 'number' ? req.body.previousVersion : 1;
 
       if (!requestText) {
         res.status(400).json({
@@ -299,7 +316,8 @@ async function createApp() {
       const ai = getAiClient();
       if (!ai) {
         res.status(503).json({
-          error: 'AI service is not configured yet. You can still explore the offline Demo or Preview right now.',
+          error:
+            'AI service is not configured yet. You can still explore the offline Demo or Preview right now.',
           code: 'MISSING_API_KEY',
         });
         return;
@@ -309,8 +327,8 @@ async function createApp() {
 
       const userPrompt = replyText
         ? `Analyze the original client request together with the client's follow-up reply to create Version ${previousVersion + 1} of the brief.
-Track what changed in "whatChanged" whenever an item moved from missing/unclear to confirmed or gained clarity.
-Ensure every quote is an EXACT verbatim substring from either the Original Request or the Client Reply.
+Move resolved items from "missing" or "unclear" to "clear" using verbatim 3+ word quotes from the Client Reply, and list every status change in "whatChanged".
+Remember: Never split a sentence into fragments. Each point must be a complete, self-explanatory requirement. Never invent details the client did not write.
 
 ORIGINAL CLIENT REQUEST:
 """
@@ -322,8 +340,9 @@ CLIENT FOLLOW-UP REPLY:
 ${replyText}
 """
 ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check carefully: ${contradictionHints.join('; ')}` : ''}`
-        : `Analyze this client project request and produce a quote-verified draft brief.
-Ensure every quote is an EXACT verbatim substring from the Client Request below.
+        : `Analyze this client project request into whole, self-explanatory points (clear, unclear, missing).
+Remember: Never split a sentence into fragments. Each point must be a complete, self-explanatory requirement. Never invent details the client did not write.
+Every "clear" and "unclear" quote MUST be a verbatim phrase of at least 3 words from the text below.
 
 CLIENT REQUEST:
 """
@@ -370,14 +389,47 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
       }
 
       const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-      const rawChecklist = Array.isArray(parsed.deliverablesChecklist)
-        ? parsed.deliverablesChecklist
-        : [];
       const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
       const rawChanges = Array.isArray(parsed.whatChanged) ? parsed.whatChanged : [];
       const rawBrief = (parsed.brief && typeof parsed.brief === 'object'
         ? parsed.brief
         : {}) as Record<string, unknown>;
+
+      const mappedItems = rawItems.map((entry, idx) => {
+        const obj = entry as Record<string, unknown>;
+        const prioNum = Number(obj.questionPriority);
+        const qPrio: 1 | 2 | 3 = prioNum === 1 ? 1 : prioNum === 2 ? 2 : 3;
+        return {
+          id: `item-${idx + 1}`,
+          point: String(obj.point ?? 'Unspecified point'),
+          universalKey: sanitizeUniversalKey(
+            typeof obj.universalKey === 'string' ? obj.universalKey : null,
+          ),
+          status: sanitizeStatus(String(obj.status ?? 'missing')),
+          quote: typeof obj.quote === 'string' ? obj.quote : '',
+          secondaryQuote:
+            typeof obj.secondaryQuote === 'string' && obj.secondaryQuote.trim()
+              ? obj.secondaryQuote
+              : undefined,
+          why: String(obj.why ?? ''),
+          question:
+            typeof obj.question === 'string' && obj.question.trim()
+              ? obj.question.trim()
+              : undefined,
+          questionPriority: qPrio,
+          actionLabel:
+            typeof obj.actionLabel === 'string' && obj.actionLabel.trim()
+              ? obj.actionLabel.trim()
+              : undefined,
+          isContradiction: Boolean(obj.isContradiction),
+        };
+      });
+
+      // Enforce concise caps (max 6 clear, 6 unclear, 8 missing)
+      const clearCap = mappedItems.filter((i) => i.status === 'clear').slice(0, 6);
+      const unclearCap = mappedItems.filter((i) => i.status === 'unclear').slice(0, 6);
+      const missingCap = mappedItems.filter((i) => i.status === 'missing').slice(0, 8);
+      const cappedItems = [...clearCap, ...unclearCap, ...missingCap];
 
       const candidateResult: AnalysisResult = {
         version: replyText ? previousVersion + 1 : 1,
@@ -386,29 +438,11 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
           typeof parsed.languageNote === 'string' && parsed.languageNote.trim()
             ? parsed.languageNote.trim()
             : undefined,
-        items: rawItems.map((entry, idx) => {
-          const obj = entry as Record<string, unknown>;
-          return {
-            id: `item-${idx + 1}`,
-            field: String(obj.field ?? 'Detail'),
-            universalKey: sanitizeUniversalKey(
-              typeof obj.universalKey === 'string' ? obj.universalKey : null,
-            ),
-            status: sanitizeStatus(String(obj.status ?? 'missing')),
-            quote: typeof obj.quote === 'string' ? obj.quote : '',
-            secondaryQuote:
-              typeof obj.secondaryQuote === 'string' && obj.secondaryQuote.trim()
-                ? obj.secondaryQuote
-                : undefined,
-            reason: String(obj.reason ?? ''),
-            isContradiction: Boolean(obj.isContradiction),
-            isVagueWord: Boolean(obj.isVagueWord),
-          };
-        }),
+        items: cappedItems,
         brief: {
           project: String(rawBrief.project ?? 'To be confirmed'),
           deliverables: String(rawBrief.deliverables ?? 'To be confirmed'),
-          scopeQuantity: String(rawBrief.scopeQuantity ?? 'To be confirmed'),
+          scope: String(rawBrief.scope ?? 'To be confirmed'),
           requirements: String(rawBrief.requirements ?? 'To be confirmed'),
           deadline: String(rawBrief.deadline ?? 'To be confirmed'),
           budget: String(rawBrief.budget ?? 'To be confirmed'),
@@ -416,15 +450,7 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
           revisionsAndApproval: String(rawBrief.revisionsAndApproval ?? 'To be confirmed'),
           definitionOfDone: String(rawBrief.definitionOfDone ?? 'To be confirmed'),
         },
-        deliverablesChecklist: rawChecklist.map((entry, idx) => {
-          const obj = entry as Record<string, unknown>;
-          return {
-            id: `del-${idx + 1}`,
-            text: String(obj.text ?? ''),
-            checked: false,
-            sourceQuote: String(obj.sourceQuote ?? ''),
-          };
-        }),
+        checklist: [],
         questions: rawQuestions
           .map((entry, idx) => {
             const obj = entry as Record<string, unknown>;
@@ -435,10 +461,12 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
               id: `q-${idx + 1}`,
               priority,
               question: String(obj.question ?? ''),
-              resolvesField: String(obj.resolvesField ?? 'General clarification'),
+              resolvesField: String(obj.resolvesField ?? 'General'),
+              included: true,
               isProjectTypeSpecific: Boolean(obj.isProjectTypeSpecific),
             };
           })
+          .filter((q) => q.question.trim().length > 0)
           .sort((a, b) => a.priority - b.priority),
         whatChanged: replyText
           ? rawChanges.map((entry) => {
@@ -446,7 +474,7 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
               return {
                 field: String(obj.field ?? 'Detail'),
                 from: sanitizeStatus(String(obj.from ?? 'missing')),
-                to: sanitizeStatus(String(obj.to ?? 'confirmed')),
+                to: sanitizeStatus(String(obj.to ?? 'clear')),
                 summary: String(obj.summary ?? ''),
               };
             })
@@ -470,31 +498,43 @@ ${contradictionHints.length > 0 ? `\nPotential contradiction hints to check care
       const message = error instanceof Error ? error.message : 'Unknown error';
       if (message === 'REQUEST_TIMEOUT') {
         res.status(504).json({
-          error: 'The review took too long to respond. Please retry or launch the offline Demo.',
+          error:
+            'The review took too long to respond. Please retry or launch the offline Demo.',
           code: 'TIMEOUT',
         });
         return;
       }
 
       const lowerMsg = message.toLowerCase();
-      if (lowerMsg.includes('429') || lowerMsg.includes('resource_exhausted') || lowerMsg.includes('quota')) {
+      if (
+        lowerMsg.includes('429') ||
+        lowerMsg.includes('resource_exhausted') ||
+        lowerMsg.includes('quota')
+      ) {
         res.status(429).json({
-          error: 'Rate limit reached right now. Please wait a moment and retry, or try the offline Demo.',
+          error:
+            'Rate limit reached right now. Please wait a moment and retry, or try the offline Demo.',
           code: 'RATE_LIMITED',
         });
         return;
       }
 
-      if (lowerMsg.includes('api_key') || lowerMsg.includes('permission_denied') || lowerMsg.includes('403')) {
+      if (
+        lowerMsg.includes('api_key') ||
+        lowerMsg.includes('permission_denied') ||
+        lowerMsg.includes('403')
+      ) {
         res.status(403).json({
-          error: 'Gemini API key permission issue. Check your Settings > Secrets configuration or use the offline Demo.',
+          error:
+            'Gemini API key permission issue. Check your Settings > Secrets configuration or use the offline Demo.',
           code: 'API_KEY_ERROR',
         });
         return;
       }
 
       res.status(500).json({
-        error: 'Could not complete the review right now. Please retry or explore the offline Demo.',
+        error:
+          'Could not complete the review right now. Please retry or explore the offline Demo.',
         code: 'SERVER_ERROR',
       });
     }

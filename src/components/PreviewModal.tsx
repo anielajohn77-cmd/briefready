@@ -28,6 +28,7 @@ interface PreviewModalProps {
 export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
   const [step, setStep] = useState(1);
   const [showNonAssumptions, setShowNonAssumptions] = useState(false);
+  const [previewVersionOverride, setPreviewVersionOverride] = useState<1 | 2 | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -38,12 +39,23 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
     return () => document.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    setPreviewVersionOverride(null);
+  }, [step]);
+
   if (!isOpen) return null;
 
   const currentInfo = PREVIEW_STEPS[step - 1];
-  const isV2 = step >= 6;
-  const activeResult = isV2 ? PREVIEW_RESULT_V2 : DEMO_RESULT_V1;
+  const canSwitchV2 = step >= 6;
+  const activeVersion: 1 | 2 = canSwitchV2
+    ? previewVersionOverride ?? 2
+    : 1;
+  const activeResult = activeVersion === 2 ? PREVIEW_RESULT_V2 : DEMO_RESULT_V1;
   const nonAssumptions = activeResult.nonAssumptions ?? [];
+
+  const clearItems = activeResult.items.filter((i) => i.status === 'clear');
+  const unclearItems = activeResult.items.filter((i) => i.status === 'unclear');
+  const missingItems = activeResult.items.filter((i) => i.status === 'missing');
 
   return (
     <div
@@ -146,7 +158,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
             <div className="rounded-xl border border-[#0F1B2D] bg-[#0F1B2D] text-white p-4">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#93C5FD]">
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                <span>What BriefReady refused to assume ({isV2 ? 'Version 2' : 'Version 1'})</span>
+                <span>What BriefReady refused to assume (Version {activeVersion})</span>
               </div>
               <ul className="mt-2 grid sm:grid-cols-2 gap-2 text-xs text-[#E2E8F0]">
                 {nonAssumptions.map((line, i) => (
@@ -172,13 +184,10 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                     Client chat thread
                   </span>
                 </div>
-                <span className="text-xs text-[#4A5568]">
-                  Meera &amp; You
-                </span>
+                <span className="text-xs text-[#4A5568]">Meera &amp; You</span>
               </div>
 
               <div className="p-4 space-y-4">
-                {/* Message 1: Meera initial vague request */}
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-[#4A5568]">
                     Client (Meera) · 10:04 AM
@@ -188,7 +197,6 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                   </div>
                 </div>
 
-                {/* Message 2: Builder questions (step >= 4) */}
                 {step >= 4 && (
                   <div className="space-y-1 flex flex-col items-end">
                     <div className="text-xs font-semibold text-[#1D4ED8]">
@@ -196,18 +204,18 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                     </div>
                     <div className="rounded-xl rounded-tr-sm bg-[#1D4ED8] text-white px-3.5 py-3 text-xs sm:text-sm leading-relaxed max-w-[95%] space-y-1.5">
                       <p className="font-medium">
-                        Thanks Meera! Before I quote and start, could you clarify these 6 points?
+                        Hi Meera, thanks for sending this over! Before I begin, could you clarify these points?
                       </p>
                       <ol className="list-decimal list-inside space-y-1 text-[#EFF6FF]">
                         {DEMO_RESULT_V1.questions.map((q) => (
                           <li key={q.id}>{q.question}</li>
                         ))}
                       </ol>
+                      <p className="text-[#DBEAFE] text-xs pt-0.5">Thanks so much!</p>
                     </div>
                   </div>
                 )}
 
-                {/* Message 3: Meera reply (step >= 5) */}
                 {step >= 5 && (
                   <div className="space-y-1">
                     <div className="text-xs font-semibold text-[#4A5568]">
@@ -219,21 +227,20 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                   </div>
                 )}
 
-                {/* Message 4: Final agreement (step === 7) */}
                 {step === 7 && (
                   <div className="space-y-1 flex flex-col items-end">
                     <div className="text-xs font-semibold text-[#15803D]">
                       Builder (You) · 10:26 AM
                     </div>
                     <div className="rounded-xl rounded-tr-sm bg-[#0F1B2D] text-white px-3.5 py-3 text-xs sm:text-sm leading-relaxed max-w-[95%]">
-                      Perfect—here is our Version 2 project brief (7 of 8 fields confirmed, hosting &amp; domain noted as To be confirmed). Ready to begin once you give the thumbs up!
+                      Perfect — here is our Version 2 brief and checklist (7 of 8 key fields confirmed; hosting &amp; domain noted as To be confirmed). Ready to begin!
                     </div>
                   </div>
                 )}
               </div>
             </section>
 
-            {/* Right: BriefReady Interface */}
+            {/* Right: New 3-part BriefReady Interface */}
             <section
               aria-label="BriefReady live interface state"
               className="lg:col-span-7 bg-white border border-[#E4DFD4] rounded-xl p-4 sm:p-5 space-y-4"
@@ -245,16 +252,40 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                   </h3>
                   <p className="text-xs text-[#4A5568]">
                     {step === 1 && 'Waiting for the builder to paste Meera’s message...'}
-                    {step === 2 && 'Original message pasted—ready to review.'}
-                    {step >= 3 && step <= 5 && 'Version 1 · 4 of 8 key fields confirmed · Verified quotes: 9 of 9'}
-                    {step >= 6 && 'Version 2 · 7 of 8 key fields confirmed · Verified quotes: 8 of 8'}
+                    {step === 2 && 'Original message pasted — ready to review.'}
+                    {step >= 3 &&
+                      `${activeResult.confirmedUniversalCount} of 8 key fields confirmed · Verified quotes: ${activeResult.verification.verifiedCount} of ${activeResult.verification.attemptedCount}`}
                   </p>
                 </div>
 
-                {step >= 3 && (
-                  <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold px-2.5 py-1 rounded bg-[#F4F0E8] border border-[#E4DFD4] text-[#0F1B2D] tabular-nums">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#15803D]" aria-hidden="true" />
-                    <span>{isV2 ? '7 / 8 confirmed' : '4 / 8 confirmed'}</span>
+                {canSwitchV2 && (
+                  <div
+                    role="group"
+                    aria-label="Switch preview version"
+                    className="inline-flex items-center p-0.5 bg-[#F4F0E8] border border-[#D8D1C5] rounded-lg"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewVersionOverride(1)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                        activeVersion === 1
+                          ? 'bg-white text-[#0F1B2D] shadow-xs'
+                          : 'text-[#4A5568] hover:text-[#0F1B2D]'
+                      }`}
+                    >
+                      Version 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewVersionOverride(2)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                        activeVersion === 2
+                          ? 'bg-white text-[#15803D] shadow-xs'
+                          : 'text-[#4A5568] hover:text-[#0F1B2D]'
+                      }`}
+                    >
+                      Version 2
+                    </button>
                   </div>
                 )}
               </div>
@@ -268,110 +299,52 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
               {step === 2 && (
                 <div className="space-y-3">
                   <div className="text-xs font-semibold text-[#0F1B2D]">
-                    Pasted client request
+                    1. Understand the request — Pasted text
                   </div>
                   <div className="rounded-lg border border-[#D8D1C5] bg-[#FBF9F5] p-4 text-sm text-[#0F1B2D] leading-relaxed">
                     {DEMO_REQUEST_TEXT}
                   </div>
                   <div className="text-xs text-[#4A5568]">
-                    Click <strong>Next</strong> to see BriefReady separate facts from assumptions.
+                    Click <strong>Next</strong> to run the review.
                   </div>
                 </div>
               )}
 
-              {step >= 3 && step <= 5 && (
+              {step >= 3 && (
                 <div className="space-y-4">
-                  {/* Health Bar */}
-                  <div className="h-2 w-full bg-[#EFEAE0] rounded-full overflow-hidden">
-                    <div className="h-full bg-[#1D4ED8] w-1/2 rounded-full transition-all duration-300" />
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-2.5">
-                    {DEMO_RESULT_V1.items.slice(0, 8).map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-[#E4DFD4] bg-[#FBF9F5] p-3 text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#0F1B2D]">
-                            {item.field}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 font-semibold ${
-                              item.status === 'confirmed'
-                                ? 'text-[#15803D]'
-                                : item.status === 'unclear'
-                                  ? 'text-[#B45309]'
-                                  : 'text-[#475569]'
-                            }`}
-                          >
-                            {item.status === 'confirmed' && <Check className="w-3 h-3" aria-hidden="true" />}
-                            {item.status === 'unclear' && <HelpCircle className="w-3 h-3" aria-hidden="true" />}
-                            {item.status === 'missing' && <Minus className="w-3 h-3" aria-hidden="true" />}
-                            <span className="capitalize">{item.status}</span>
-                          </span>
-                        </div>
-                        {item.quote && (
-                          <div className="font-serif italic text-[#0F1B2D]">
-                            “{item.quote}”
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="rounded-lg border border-[#E4DFD4] bg-white p-3.5 text-xs space-y-1.5">
-                    <div className="font-semibold text-[#0F1B2D]">
-                      Draft Brief v1 (Snapshot)
-                    </div>
-                    <div>
-                      <span className="text-[#4A5568]">Budget: </span>
-                      <span className="italic text-[#B45309] font-medium">To be confirmed</span>
-                    </div>
-                    <div>
-                      <span className="text-[#4A5568]">Revisions &amp; Approval: </span>
-                      <span className="italic text-[#B45309] font-medium">To be confirmed</span>
-                    </div>
-                    <div>
-                      <span className="text-[#4A5568]">Requirements: </span>
-                      <span className="italic text-[#B45309] font-medium">To be confirmed</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {step >= 6 && (
-                <div className="space-y-4">
-                  {/* Health Bar 7/8 */}
+                  {/* Progress Bar */}
                   <div className="h-2 w-full bg-[#EFEAE0] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#15803D] rounded-full transition-all duration-500"
-                      style={{ width: '87.5%' }}
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        activeVersion === 2 ? 'bg-[#15803D]' : 'bg-[#1D4ED8]'
+                      }`}
+                      style={{
+                        width: `${Math.round((activeResult.confirmedUniversalCount / 8) * 100)}%`,
+                      }}
                     />
                   </div>
 
-                  {step === 7 && (
-                    <div className="rounded-xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-4 py-3.5 flex items-center gap-3">
+                  {step === 7 && activeVersion === 2 && (
+                    <div className="rounded-xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-4 py-3 flex items-center gap-3">
                       <CheckCircle2 className="w-5 h-5 text-[#15803D] shrink-0" aria-hidden="true" />
                       <div>
                         <div className="text-sm font-semibold text-[#0F1B2D]">
                           Both sides now agree before work begins.
                         </div>
                         <div className="text-xs text-[#4A5568]">
-                          Version 2 brief is verified against Meera’s exact words, with remaining gaps clearly marked.
+                          Version 2 brief is verified against Meera’s exact words.
                         </div>
                       </div>
                     </div>
                   )}
 
-                  {/* What changed */}
-                  {PREVIEW_RESULT_V2.whatChanged && (
+                  {activeVersion === 2 && activeResult.whatChanged && (
                     <div className="rounded-lg border border-[#E4DFD4] bg-[#FBF9F5] p-3.5 space-y-2">
                       <div className="text-xs font-semibold text-[#0F1B2D]">
-                        Updated from Meera’s reply (v1 → v2)
+                        What changed (Version 1 → Version 2)
                       </div>
-                      <ul className="space-y-1.5">
-                        {PREVIEW_RESULT_V2.whatChanged.map((c, idx) => (
+                      <ul className="space-y-1">
+                        {activeResult.whatChanged.map((c, idx) => (
                           <li key={idx} className="text-xs flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-[#0F1B2D]">{c.field}:</span>
                             <span className="text-[#4A5568] capitalize">{c.from}</span>
@@ -384,33 +357,126 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
                     </div>
                   )}
 
-                  {/* Final Brief v2 table */}
-                  <dl className="divide-y divide-[#E4DFD4] border border-[#E4DFD4] rounded-lg bg-white text-xs">
-                    {[
-                      ['Project', PREVIEW_RESULT_V2.brief.project],
-                      ['Deliverables', PREVIEW_RESULT_V2.brief.deliverables],
-                      ['Deadline', PREVIEW_RESULT_V2.brief.deadline],
-                      ['Budget', PREVIEW_RESULT_V2.brief.budget],
-                      ['Materials supplied by', PREVIEW_RESULT_V2.brief.materialsSuppliedBy],
-                      ['Revisions & approval', PREVIEW_RESULT_V2.brief.revisionsAndApproval],
-                      ['Hosting & domain', 'To be confirmed'],
-                      ['Definition of done', PREVIEW_RESULT_V2.brief.definitionOfDone],
-                    ].map(([label, val]) => {
-                      const isTbc = val === 'To be confirmed';
-                      return (
-                        <div key={label} className="px-3.5 py-2.5 grid sm:grid-cols-3 gap-1">
-                          <dt className="font-semibold text-[#0F1B2D]">{label}</dt>
-                          <dd
-                            className={`sm:col-span-2 ${
-                              isTbc ? 'italic text-[#B45309] font-medium' : 'text-[#0F1B2D]'
-                            }`}
-                          >
-                            {val}
-                          </dd>
+                  {/* Section 1 summary: 3 columns */}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-semibold text-[#0F1B2D] tabular-nums">
+                        1. Understand the request — {clearItems.length} clear, {unclearItems.length} unclear, {missingItems.length} missing
+                      </span>
+                    </div>
+                    <div className="grid sm:grid-cols-3 gap-2.5">
+                      <div className="rounded-lg border border-[#E4DFD4] bg-[#FBF9F5] p-3 space-y-1.5">
+                        <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D]">
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Clear ({clearItems.length})</span>
                         </div>
-                      );
-                    })}
-                  </dl>
+                        <ul className="space-y-1.5 text-xs text-[#0F1B2D]">
+                          {clearItems.map((item) => (
+                            <li key={item.id}>
+                              <div className="font-medium">{item.point}</div>
+                              <div className="font-serif italic text-[11px] text-[#4A5568]">
+                                “{item.quote}”
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-lg border border-[#E4DFD4] bg-[#FBF9F5] p-3 space-y-1.5">
+                        <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#B45309]">
+                          <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Unclear ({unclearItems.length})</span>
+                        </div>
+                        {unclearItems.length === 0 ? (
+                          <p className="text-xs text-[#15803D]">None left</p>
+                        ) : (
+                          <ul className="space-y-1.5 text-xs text-[#0F1B2D]">
+                            {unclearItems.map((item) => (
+                              <li key={item.id}>
+                                <div className="font-medium">{item.point}</div>
+                                <div className="font-serif italic text-[11px] text-[#4A5568]">
+                                  “{item.quote}”
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div className="rounded-lg border border-[#E4DFD4] bg-[#FBF9F5] p-3 space-y-1.5">
+                        <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#475569]">
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Missing ({missingItems.length})</span>
+                        </div>
+                        <ul className="space-y-1 text-xs text-[#0F1B2D]">
+                          {missingItems.map((item) => (
+                            <li key={item.id} className="font-medium">
+                              {item.point}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 2 + Section 3 Snapshot */}
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="rounded-lg border border-[#E4DFD4] bg-white p-3 text-xs space-y-1.5">
+                      <div className="font-semibold text-[#0F1B2D]">
+                        2. Checklist &amp; Brief (v{activeVersion})
+                      </div>
+                      <div>
+                        <span className="text-[#4A5568]">Must have: </span>
+                        <span className="text-[#15803D] font-semibold">
+                          {activeResult.checklist.filter((c) => c.group === 'must_have').length} clear tasks
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#4A5568]">Budget: </span>
+                        <span
+                          className={
+                            activeResult.brief.budget === 'To be confirmed'
+                              ? 'italic text-[#B45309] font-medium'
+                              : 'text-[#0F1B2D] font-medium'
+                          }
+                        >
+                          {activeResult.brief.budget}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#4A5568]">Revisions: </span>
+                        <span
+                          className={
+                            activeResult.brief.revisionsAndApproval === 'To be confirmed'
+                              ? 'italic text-[#B45309] font-medium'
+                              : 'text-[#0F1B2D] font-medium'
+                          }
+                        >
+                          {activeResult.brief.revisionsAndApproval}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[#4A5568]">Hosting &amp; domain: </span>
+                        <span className="italic text-[#B45309] font-medium">To be confirmed</span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[#E4DFD4] bg-white p-3 text-xs space-y-1.5">
+                      <div className="font-semibold text-[#0F1B2D]">
+                        3. Questions for the client
+                      </div>
+                      <ul className="space-y-1 text-[#4A5568]">
+                        {activeResult.questions.slice(0, 3).map((q) => (
+                          <li key={q.id} className="line-clamp-2">
+                            <span className="font-semibold text-[#0F1B2D]">
+                              {q.priority === 1 ? 'Ask first' : q.priority === 2 ? 'Ask next' : 'Nice to know'}:
+                            </span>{' '}
+                            {q.question}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                 </div>
               )}
             </section>

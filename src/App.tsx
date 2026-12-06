@@ -1,14 +1,14 @@
-import { ClipboardCheck, FileText, ListChecks, MessageSquareWarning } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BriefChecklistTab } from './components/BriefChecklistTab.tsx';
 import { BriefHealthStrip } from './components/BriefHealthStrip.tsx';
+import { ChecklistSection } from './components/ChecklistSection.tsx';
 import { DemoControlBar } from './components/DemoControlBar.tsx';
 import { HowToUseSection } from './components/HowToUseSection.tsx';
 import { PreviewModal } from './components/PreviewModal.tsx';
-import { QuestionsTab } from './components/QuestionsTab.tsx';
-import { MAX_REQUEST_CHARS, RequestInputPanel } from './components/RequestInputPanel.tsx';
-import { ReviewTab } from './components/ReviewTab.tsx';
+import { QuestionsSection } from './components/QuestionsSection.tsx';
+import { ReplyUpdateSection } from './components/ReplyUpdateSection.tsx';
+import { StepNavigationBar } from './components/StepNavigationBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { MAX_REQUEST_CHARS, UnderstandSection } from './components/UnderstandSection.tsx';
 import {
   DEMO_REQUEST_TEXT,
   DEMO_RESULT_V1,
@@ -17,13 +17,11 @@ import {
 import type {
   AnalysisResult,
   BriefFields,
-  DeliverableChecklistItem,
+  ChecklistItem,
   QuestionItem,
   SamplePreset,
 } from './types/brief.ts';
 import { verifyAnalysisResult } from './utils/quoteVerifier.ts';
-
-type WorkspaceTab = 'review' | 'brief' | 'questions';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -51,62 +49,97 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function formatBriefForCopy(
-  brief: BriefFields,
-  checklist: DeliverableChecklistItem[],
-  version: number,
-): string {
-  const lines = [
+function formatChecklistForCopy(checklist: ChecklistItem[], version: number): string {
+  const groups: { key: ChecklistItem['group']; heading: string }[] = [
+    { key: 'must_have', heading: 'Must have (Clear)' },
+    { key: 'needs_confirmation', heading: 'Needs confirmation' },
+    { key: 'still_to_decide', heading: 'Still to decide' },
+  ];
+
+  const lines = [`PROJECT CHECKLIST (Version ${version})`, ''];
+  for (const g of groups) {
+    const items = checklist.filter((c) => c.group === g.key);
+    if (items.length === 0) continue;
+    lines.push(`${g.heading}:`);
+    for (const item of items) {
+      lines.push(`- [${item.checked ? 'x' : ' '}] ${item.text}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim();
+}
+
+function formatBriefForCopy(brief: BriefFields, version: number): string {
+  return [
     `PROJECT BRIEF (Version ${version})`,
     `Generated with BriefReady — Clear briefs. No guessing.`,
     '',
     `Project: ${brief.project}`,
     `Deliverables: ${brief.deliverables}`,
-    `Scope / Quantity: ${brief.scopeQuantity}`,
+    `Scope: ${brief.scope}`,
     `Requirements: ${brief.requirements}`,
     `Deadline: ${brief.deadline}`,
     `Budget: ${brief.budget}`,
     `Materials supplied by: ${brief.materialsSuppliedBy}`,
     `Revisions and approval: ${brief.revisionsAndApproval}`,
     `Definition of done: ${brief.definitionOfDone}`,
-  ];
-
-  if (checklist.length > 0) {
-    lines.push('', 'Confirmed Deliverables Checklist:');
-    for (const item of checklist) {
-      lines.push(`- [${item.checked ? 'x' : ' '}] ${item.text}`);
-    }
-  }
-
-  return lines.join('\n');
+  ].join('\n');
 }
 
 function formatQuestionsForCopy(questions: QuestionItem[]): string {
-  const lines = ['Questions to confirm before we begin:', ''];
-  questions.forEach((q, idx) => {
-    lines.push(`${idx + 1}. [Priority ${q.priority}] ${q.question} (Clarifies: ${q.resolvesField})`);
+  const selected = questions.filter((q) => q.included);
+  const labelMap: Record<1 | 2 | 3, string> = {
+    1: 'Ask first',
+    2: 'Ask next',
+    3: 'Nice to know',
+  };
+  return selected
+    .map(
+      (q, idx) =>
+        `${idx + 1}. [${labelMap[q.priority]} · ${q.resolvesField}] ${q.question}`,
+    )
+    .join('\n');
+}
+
+function formatClientMessageForCopy(questions: QuestionItem[]): string {
+  const selected = questions.filter((q) => q.included);
+  const lines = [
+    'Hi there,',
+    '',
+    'Thanks for sending over your project details! Before I put together a clear plan and quote, could you help confirm a few quick points?',
+    '',
+  ];
+  selected.forEach((q, idx) => {
+    lines.push(`${idx + 1}. ${q.question}`);
   });
+  lines.push('', 'Thanks so much,', '');
   return lines.join('\n');
 }
 
 export default function App() {
   const [requestText, setRequestText] = useState('');
   const [replyText, setReplyText] = useState('');
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+
+  // Store Version 1 and Version 2 separately so the user can switch cleanly
+  const [resultV1, setResultV1] = useState<AnalysisResult | null>(null);
+  const [resultV2, setResultV2] = useState<AnalysisResult | null>(null);
+  const [activeVersion, setActiveVersion] = useState<1 | 2>(1);
+
   const [editableBrief, setEditableBrief] = useState<BriefFields | null>(null);
-  const [editableChecklist, setEditableChecklist] = useState<DeliverableChecklistItem[]>([]);
+  const [editableChecklist, setEditableChecklist] = useState<ChecklistItem[]>([]);
   const [editableQuestions, setEditableQuestions] = useState<QuestionItem[]>([]);
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('review');
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isEditingOriginal, setIsEditingOriginal] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
 
+  const [copiedChecklist, setCopiedChecklist] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [copiedQuestions, setCopiedQuestions] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
 
-  // Offline Preview modal state
   const [previewOpen, setPreviewOpen] = useState(false);
 
   // Offline Demo walkthrough state
@@ -115,31 +148,59 @@ export default function App() {
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [demoCompleted, setDemoCompleted] = useState(false);
   const [demoSpeed, setDemoSpeed] = useState<1 | 1.5 | 2>(1);
-  const [demoVisibleCards, setDemoVisibleCards] = useState<number | undefined>(undefined);
   const [demoAnimateCopy, setDemoAnimateCopy] = useState(false);
 
   const copyTimeoutRef = useRef<number | null>(null);
 
-  const applyResult = useCallback((nextResult: AnalysisResult) => {
-    setResult(nextResult);
-    setEditableBrief({ ...nextResult.brief });
-    setEditableChecklist(nextResult.deliverablesChecklist.map((d) => ({ ...d })));
-    setEditableQuestions(nextResult.questions.map((q) => ({ ...q })));
+  const displayedResult = activeVersion === 2 && resultV2 ? resultV2 : resultV1;
+
+  const loadEditableState = useCallback((res: AnalysisResult) => {
+    setEditableBrief({ ...res.brief });
+    setEditableChecklist(res.checklist.map((c) => ({ ...c })));
+    setEditableQuestions(res.questions.map((q) => ({ ...q })));
     setIsEditingOriginal(false);
     setActiveItemId(null);
+  }, []);
+
+  const handleSwitchVersion = useCallback(
+    (ver: 1 | 2) => {
+      if (ver === 2 && resultV2) {
+        setActiveVersion(2);
+        loadEditableState(resultV2);
+      } else if (ver === 1 && resultV1) {
+        setActiveVersion(1);
+        loadEditableState(resultV1);
+      }
+    },
+    [resultV1, resultV2, loadEditableState],
+  );
+
+  const jumpToSection = useCallback((step: 1 | 2 | 3) => {
+    setActiveStep(step);
+    const idMap: Record<1 | 2 | 3, string> = {
+      1: 'section-understand',
+      2: 'section-checklist',
+      3: 'section-questions',
+    };
+    document.getElementById(idMap[step])?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   }, []);
 
   const handleClear = useCallback(() => {
     setRequestText('');
     setReplyText('');
-    setResult(null);
+    setResultV1(null);
+    setResultV2(null);
+    setActiveVersion(1);
     setEditableBrief(null);
     setEditableChecklist([]);
     setEditableQuestions([]);
     setErrorMessage(null);
     setActiveItemId(null);
     setIsEditingOriginal(true);
-    setActiveTab('review');
+    setActiveStep(1);
   }, []);
 
   const handleSelectSample = useCallback(
@@ -148,18 +209,19 @@ export default function App() {
         setDemoActive(false);
         setDemoPlaying(false);
         setDemoCompleted(false);
-        setDemoVisibleCards(undefined);
         setDemoAnimateCopy(false);
       }
       setRequestText(sample.text);
       setReplyText('');
-      setResult(null);
+      setResultV1(null);
+      setResultV2(null);
+      setActiveVersion(1);
       setEditableBrief(null);
       setEditableChecklist([]);
       setEditableQuestions([]);
       setErrorMessage(null);
       setIsEditingOriginal(true);
-      setActiveTab('review');
+      setActiveStep(1);
     },
     [demoActive],
   );
@@ -170,7 +232,7 @@ export default function App() {
       const trimmedReply = replyText.trim();
 
       if (!trimmedReq) {
-        setErrorMessage('Paste a client request first, or choose one of the samples above.');
+        setErrorMessage('Paste a client request first, or choose one of the samples.');
         return;
       }
 
@@ -194,7 +256,7 @@ export default function App() {
           body: JSON.stringify({
             requestText: trimmedReq,
             replyText: withReply ? trimmedReply : '',
-            previousVersion: withReply && result ? result.version : 1,
+            previousVersion: withReply ? 1 : 1,
           }),
         });
 
@@ -208,15 +270,28 @@ export default function App() {
           return;
         }
 
-        // Run client-side code-level Quote Verifier as double proof of the Golden Rule
-        const doubleVerified = verifyAnalysisResult(
+        const verified = verifyAnalysisResult(
           data as AnalysisResult,
           trimmedReq,
           withReply ? trimmedReply : '',
         );
 
-        applyResult(doubleVerified);
-        setActiveTab('review');
+        if (withReply) {
+          const v2: AnalysisResult = { ...verified, version: 2 };
+          setResultV2(v2);
+          setActiveVersion(2);
+          loadEditableState(v2);
+          document.getElementById('section-understand')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        } else {
+          const v1: AnalysisResult = { ...verified, version: 1 };
+          setResultV1(v1);
+          setResultV2(null);
+          setActiveVersion(1);
+          loadEditableState(v1);
+        }
       } catch {
         setErrorMessage(
           'Network error while reaching the review service. Please retry or try the offline Demo.',
@@ -225,91 +300,134 @@ export default function App() {
         setIsLoading(false);
       }
     },
-    [requestText, replyText, result, applyResult],
+    [requestText, replyText, loadEditableState],
   );
 
-  const handleCopyBrief = useCallback(async () => {
-    if (!editableBrief || !result) return;
-    const text = formatBriefForCopy(editableBrief, editableChecklist, result.version);
-    await copyTextToClipboard(text);
-    setCopiedBrief(true);
+  const triggerCopiedFlag = (setter: (val: boolean) => void) => {
+    setter(true);
     if (copyTimeoutRef.current) window.clearTimeout(copyTimeoutRef.current);
-    copyTimeoutRef.current = window.setTimeout(() => setCopiedBrief(false), 2200);
-  }, [editableBrief, editableChecklist, result]);
+    copyTimeoutRef.current = window.setTimeout(() => setter(false), 2200);
+  };
 
-  const handleCopyQuestions = useCallback(async () => {
+  const handleCopyChecklist = useCallback(async () => {
+    if (!displayedResult) return;
+    await copyTextToClipboard(
+      formatChecklistForCopy(editableChecklist, displayedResult.version),
+    );
+    triggerCopiedFlag(setCopiedChecklist);
+  }, [editableChecklist, displayedResult]);
+
+  const handleCopyBrief = useCallback(async () => {
+    if (!editableBrief || !displayedResult) return;
+    await copyTextToClipboard(
+      formatBriefForCopy(editableBrief, displayedResult.version),
+    );
+    triggerCopiedFlag(setCopiedBrief);
+  }, [editableBrief, displayedResult]);
+
+  const handleCopyAllQuestions = useCallback(async () => {
     if (editableQuestions.length === 0) return;
-    const text = formatQuestionsForCopy(editableQuestions);
-    await copyTextToClipboard(text);
-    setCopiedQuestions(true);
-    if (copyTimeoutRef.current) window.clearTimeout(copyTimeoutRef.current);
-    copyTimeoutRef.current = window.setTimeout(() => setCopiedQuestions(false), 2200);
+    await copyTextToClipboard(formatQuestionsForCopy(editableQuestions));
+    triggerCopiedFlag(setCopiedQuestions);
   }, [editableQuestions]);
 
-  // Demo mode controller
+  const handleCopyClientMessage = useCallback(async () => {
+    if (editableQuestions.length === 0) return;
+    await copyTextToClipboard(formatClientMessageForCopy(editableQuestions));
+    triggerCopiedFlag(setCopiedMessage);
+  }, [editableQuestions]);
+
+  // Demo mode controller (offline, whole-point top-to-bottom flow)
   const enterDemoStep = useCallback(
     (step: number, immediate = false) => {
       setDemoStep(step);
       setErrorMessage(null);
 
       if (step === 1) {
-        setResult(null);
+        setResultV1(null);
+        setResultV2(null);
+        setActiveVersion(1);
         setEditableBrief(null);
         setEditableChecklist([]);
         setEditableQuestions([]);
         setIsEditingOriginal(true);
-        setActiveTab('review');
-        setDemoVisibleCards(undefined);
+        setActiveStep(1);
         setDemoAnimateCopy(false);
-        setCopiedQuestions(false);
+        setCopiedMessage(false);
         setDemoCompleted(false);
-        if (immediate) {
-          setRequestText(DEMO_REQUEST_TEXT);
-        } else {
-          setRequestText('');
-        }
+        setRequestText(immediate ? DEMO_REQUEST_TEXT : '');
+        document.getElementById('section-understand')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
       } else if (step === 2) {
         setRequestText(DEMO_REQUEST_TEXT);
-        applyResult(DEMO_RESULT_V1);
-        setActiveTab('review');
-        setDemoVisibleCards(0);
+        setResultV1(DEMO_RESULT_V1);
+        setResultV2(null);
+        setActiveVersion(1);
+        loadEditableState(DEMO_RESULT_V1);
+        setActiveStep(1);
         setDemoAnimateCopy(false);
-        setCopiedQuestions(false);
+        setCopiedMessage(false);
         setDemoCompleted(false);
+        document.getElementById('section-understand')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
       } else if (step === 3) {
         setRequestText(DEMO_REQUEST_TEXT);
-        applyResult(DEMO_RESULT_V1);
-        setActiveTab('review');
-        setDemoVisibleCards(immediate ? DEMO_RESULT_V1.items.length : 1);
+        setResultV1(DEMO_RESULT_V1);
+        setResultV2(null);
+        setActiveVersion(1);
+        loadEditableState(DEMO_RESULT_V1);
+        setActiveStep(1);
         setDemoAnimateCopy(false);
-        setCopiedQuestions(false);
+        setCopiedMessage(false);
         setDemoCompleted(false);
       } else if (step === 4) {
         setRequestText(DEMO_REQUEST_TEXT);
-        applyResult(DEMO_RESULT_V1);
-        setDemoVisibleCards(undefined);
-        setActiveTab('brief');
+        setResultV1(DEMO_RESULT_V1);
+        setResultV2(null);
+        setActiveVersion(1);
+        loadEditableState(DEMO_RESULT_V1);
+        setActiveStep(2);
         setDemoAnimateCopy(false);
-        setCopiedQuestions(false);
+        setCopiedMessage(false);
         setDemoCompleted(false);
+        document.getElementById('section-checklist')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
       } else if (step === 5) {
         setRequestText(DEMO_REQUEST_TEXT);
-        applyResult(DEMO_RESULT_V1);
-        setDemoVisibleCards(undefined);
-        setActiveTab('questions');
+        setResultV1(DEMO_RESULT_V1);
+        setResultV2(null);
+        setActiveVersion(1);
+        loadEditableState(DEMO_RESULT_V1);
+        setActiveStep(3);
         setDemoAnimateCopy(false);
-        setCopiedQuestions(false);
+        setCopiedMessage(false);
         setDemoCompleted(false);
+        document.getElementById('section-questions')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
       } else if (step === 6) {
         setRequestText(DEMO_REQUEST_TEXT);
-        applyResult(DEMO_RESULT_V1);
-        setDemoVisibleCards(undefined);
-        setActiveTab('questions');
+        setResultV1(DEMO_RESULT_V1);
+        setResultV2(null);
+        setActiveVersion(1);
+        loadEditableState(DEMO_RESULT_V1);
+        setActiveStep(3);
         setDemoAnimateCopy(true);
-        setCopiedQuestions(true);
+        setCopiedMessage(true);
+        document.getElementById('section-questions')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
       }
     },
-    [applyResult],
+    [loadEditableState],
   );
 
   const handleStartDemo = useCallback(() => {
@@ -324,17 +442,16 @@ export default function App() {
     setDemoActive(false);
     setDemoPlaying(false);
     setDemoCompleted(false);
-    setDemoVisibleCards(undefined);
     setDemoAnimateCopy(false);
-    setCopiedQuestions(false);
+    setCopiedMessage(false);
   }, []);
 
   const handleTryOwnAfterDemo = useCallback(() => {
     handleExitDemo();
     handleClear();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [handleExitDemo, handleClear]);
 
-  // Automated Demo playback timers (strictly offline)
   useEffect(() => {
     if (!demoActive || !demoPlaying) return;
 
@@ -343,40 +460,32 @@ export default function App() {
     if (demoStep === 1) {
       if (requestText.length < DEMO_REQUEST_TEXT.length) {
         const timer = window.setTimeout(() => {
-          const chunk = Math.min(requestText.length + 3, DEMO_REQUEST_TEXT.length);
+          const chunk = Math.min(requestText.length + 4, DEMO_REQUEST_TEXT.length);
           setRequestText(DEMO_REQUEST_TEXT.slice(0, chunk));
         }, Math.max(12, Math.round(28 * factor)));
         return () => window.clearTimeout(timer);
       }
-      const advance = window.setTimeout(() => enterDemoStep(2, false), Math.round(800 * factor));
+      const advance = window.setTimeout(() => enterDemoStep(2, false), Math.round(700 * factor));
       return () => window.clearTimeout(advance);
     }
 
     if (demoStep === 2) {
-      const advance = window.setTimeout(() => enterDemoStep(3, false), Math.round(1900 * factor));
+      const advance = window.setTimeout(() => enterDemoStep(3, false), Math.round(1800 * factor));
       return () => window.clearTimeout(advance);
     }
 
     if (demoStep === 3) {
-      const total = DEMO_RESULT_V1.items.length;
-      const shown = demoVisibleCards ?? 0;
-      if (shown < total) {
-        const timer = window.setTimeout(() => {
-          setDemoVisibleCards(shown + 1);
-        }, Math.round(220 * factor));
-        return () => window.clearTimeout(timer);
-      }
-      const advance = window.setTimeout(() => enterDemoStep(4, false), Math.round(1300 * factor));
+      const advance = window.setTimeout(() => enterDemoStep(4, false), Math.round(2500 * factor));
       return () => window.clearTimeout(advance);
     }
 
     if (demoStep === 4) {
-      const advance = window.setTimeout(() => enterDemoStep(5, false), Math.round(2300 * factor));
+      const advance = window.setTimeout(() => enterDemoStep(5, false), Math.round(2500 * factor));
       return () => window.clearTimeout(advance);
     }
 
     if (demoStep === 5) {
-      const advance = window.setTimeout(() => enterDemoStep(6, false), Math.round(2100 * factor));
+      const advance = window.setTimeout(() => enterDemoStep(6, false), Math.round(2200 * factor));
       return () => window.clearTimeout(advance);
     }
 
@@ -387,207 +496,130 @@ export default function App() {
       }, Math.round(1400 * factor));
       return () => window.clearTimeout(finish);
     }
-  }, [demoActive, demoPlaying, demoStep, demoSpeed, requestText, demoVisibleCards, enterDemoStep]);
-
-  const handleSelectQuoteInText = useCallback((itemId: string) => {
-    setActiveItemId(itemId);
-    setActiveTab('review');
-  }, []);
-
-  const hasResult = Boolean(result && editableBrief);
+  }, [demoActive, demoPlaying, demoStep, demoSpeed, requestText, enterDemoStep]);
 
   return (
     <div id="top" className="min-h-screen bg-[#FBF9F5] text-[#0F1B2D] flex flex-col">
       <TopBar
-        samples={SAMPLE_PRESETS}
-        onSelectSample={handleSelectSample}
         onStartDemo={handleStartDemo}
         onOpenPreview={() => setPreviewOpen(true)}
         isDemoActive={demoActive}
       />
 
-      <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24">
-        {/* Editorial Page Intro */}
-        <div className="mb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="max-w-2xl">
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-[#0F1B2D] [text-wrap:balance]">
-              Turn messy client messages into clear, quote-backed project briefs.
-            </h1>
-            <p className="mt-1.5 text-sm sm:text-[15px] text-[#4A5568]">
-              Every confirmed point cites the client’s exact words. Every unverified gap stays “To be confirmed”.
-            </p>
-          </div>
+      <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 space-y-8">
+        {/* Editorial Intro */}
+        <div className="max-w-3xl">
+          <h1 className="font-serif text-2xl sm:text-4xl font-semibold tracking-tight text-[#0F1B2D] [text-wrap:balance]">
+            Turn messy client messages into clear, quote-backed project briefs.
+          </h1>
+          <p className="mt-2 text-sm sm:text-base text-[#4A5568]">
+            Every clear point cites the client’s exact words. Every open gap stays “To be confirmed”.
+          </p>
         </div>
 
-        {/* Two-Column Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Request Input + Highlighted Original + Reply Update */}
-          <div className="lg:col-span-5">
-            <RequestInputPanel
-              requestText={requestText}
-              onChangeRequestText={setRequestText}
-              replyText={replyText}
-              onChangeReplyText={setReplyText}
-              result={result}
-              isLoading={isLoading}
-              isEditingOriginal={isEditingOriginal}
-              onToggleEditOriginal={setIsEditingOriginal}
-              onReview={() => runAnalysis(false)}
-              onReplyUpdate={() => runAnalysis(true)}
-              onClear={handleClear}
-              errorMessage={errorMessage}
-              onStartDemo={handleStartDemo}
-              activeItemId={activeItemId}
-              onHoverItem={setActiveItemId}
-              onSelectQuote={handleSelectQuoteInText}
-              isDemoActive={demoActive}
-              showHighlightsInDemo={demoActive && demoStep >= 2}
-            />
-          </div>
-
-          {/* Right Column: Brief Health + Tabs (Review / Brief & Checklist / Questions) */}
-          <div className="lg:col-span-7 space-y-4">
-            <BriefHealthStrip result={result} />
-
-            <section
-              aria-label="Brief analysis output"
-              className="bg-white border border-[#E4DFD4] rounded-xl overflow-hidden"
-            >
-              {/* Tab Bar */}
-              <div
-                role="tablist"
-                aria-label="Brief sections"
-                className="flex items-center border-b border-[#E4DFD4] bg-[#F4F0E8]/50 px-2 sm:px-4 pt-2 gap-1 overflow-x-auto"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'review'}
-                  onClick={() => setActiveTab('review')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                    activeTab === 'review'
-                      ? 'border-[#1D4ED8] text-[#0F1B2D] bg-white rounded-t-lg'
-                      : 'border-transparent text-[#4A5568] hover:text-[#0F1B2D]'
-                  }`}
-                >
-                  <FileText className="w-4 h-4" aria-hidden="true" />
-                  <span>Review</span>
-                  {result && (
-                    <span className="text-xs font-mono text-[#4A5568] tabular-nums">
-                      ({result.items.length})
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'brief'}
-                  onClick={() => setActiveTab('brief')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                    activeTab === 'brief'
-                      ? 'border-[#1D4ED8] text-[#0F1B2D] bg-white rounded-t-lg'
-                      : 'border-transparent text-[#4A5568] hover:text-[#0F1B2D]'
-                  }`}
-                >
-                  <ListChecks className="w-4 h-4" aria-hidden="true" />
-                  <span>Brief &amp; Checklist</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'questions'}
-                  onClick={() => setActiveTab('questions')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                    activeTab === 'questions'
-                      ? 'border-[#1D4ED8] text-[#0F1B2D] bg-white rounded-t-lg'
-                      : 'border-transparent text-[#4A5568] hover:text-[#0F1B2D]'
-                  }`}
-                >
-                  <MessageSquareWarning className="w-4 h-4" aria-hidden="true" />
-                  <span>Questions</span>
-                  {result && (
-                    <span className="text-xs font-mono text-[#4A5568] tabular-nums">
-                      ({editableQuestions.length})
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              {/* Tab Content */}
-              <div className="p-4 sm:p-5">
-                {!hasResult ? (
-                  <div className="py-12 px-4 text-center max-w-md mx-auto space-y-3">
-                    <div className="w-10 h-10 rounded-full bg-[#F4F0E8] border border-[#E4DFD4] flex items-center justify-center mx-auto text-[#1D4ED8]">
-                      <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <h3 className="font-serif text-lg font-semibold text-[#0F1B2D]">
-                      Ready to audit a client request
-                    </h3>
-                    <p className="text-sm text-[#4A5568] leading-relaxed">
-                      Paste a message on the left and click <strong>Review request</strong>, choose a preset from <strong>Try a sample</strong>, or run the offline <strong>Demo</strong>.
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    {activeTab === 'review' && result && (
-                      <ReviewTab
-                        items={result.items}
-                        languageNote={result.languageNote}
-                        vagueWordsFound={result.vagueWordsFound}
-                        activeItemId={activeItemId}
-                        onHoverItem={setActiveItemId}
-                        onSelectItem={(id) => setActiveItemId(id)}
-                        visibleCardCount={demoActive ? demoVisibleCards : undefined}
-                      />
-                    )}
-
-                    {activeTab === 'brief' && editableBrief && (
-                      <BriefChecklistTab
-                        brief={editableBrief}
-                        onChangeBriefField={(key, val) =>
-                          setEditableBrief((prev) => (prev ? { ...prev, [key]: val } : prev))
-                        }
-                        checklist={editableChecklist}
-                        onToggleChecklistItem={(id) =>
-                          setEditableChecklist((prev) =>
-                            prev.map((item) =>
-                              item.id === id ? { ...item, checked: !item.checked } : item,
-                            ),
-                          )
-                        }
-                        onChangeChecklistText={(id, text) =>
-                          setEditableChecklist((prev) =>
-                            prev.map((item) => (item.id === id ? { ...item, text } : item)),
-                          )
-                        }
-                        onCopyBrief={handleCopyBrief}
-                        copiedBrief={copiedBrief}
-                      />
-                    )}
-
-                    {activeTab === 'questions' && (
-                      <QuestionsTab
-                        questions={editableQuestions}
-                        onChangeQuestion={(id, value) =>
-                          setEditableQuestions((prev) =>
-                            prev.map((q) => (q.id === id ? { ...q, question: value } : q)),
-                          )
-                        }
-                        onCopyAllQuestions={handleCopyQuestions}
-                        onCopyBrief={handleCopyBrief}
-                        copiedQuestions={copiedQuestions}
-                        copiedBrief={copiedBrief}
-                        animateCopyQuestions={demoActive && demoAnimateCopy}
-                      />
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
-          </div>
+        {/* Three Large Numbered Steps + Brief Health */}
+        <div className="space-y-4">
+          <StepNavigationBar
+            activeStep={activeStep}
+            onJumpToStep={jumpToSection}
+            hasResult={Boolean(displayedResult)}
+          />
+          <BriefHealthStrip
+            result={displayedResult}
+            hasV2={Boolean(resultV2)}
+            activeVersion={activeVersion}
+            onSwitchVersion={handleSwitchVersion}
+          />
         </div>
+
+        {/* Section 1: Understand the request */}
+        <UnderstandSection
+          requestText={requestText}
+          onChangeRequestText={setRequestText}
+          replyText={replyText}
+          result={displayedResult}
+          samples={SAMPLE_PRESETS}
+          onSelectSample={handleSelectSample}
+          isLoading={isLoading}
+          isEditingOriginal={isEditingOriginal}
+          onToggleEditOriginal={setIsEditingOriginal}
+          onReview={() => runAnalysis(false)}
+          onClear={handleClear}
+          errorMessage={errorMessage}
+          onStartDemo={handleStartDemo}
+          activeItemId={activeItemId}
+          onHoverItem={setActiveItemId}
+          onSelectQuote={(id) => {
+            setActiveItemId(id);
+            setActiveStep(1);
+          }}
+          isDemoActive={demoActive}
+          showHighlightsInDemo={demoActive && demoStep >= 2}
+          showListsInDemo={demoActive && demoStep >= 3}
+        />
+
+        {/* Section 2: Checklist */}
+        <ChecklistSection
+          checklist={editableChecklist}
+          brief={editableBrief}
+          onToggleChecklistItem={(id) =>
+            setEditableChecklist((prev) =>
+              prev.map((item) =>
+                item.id === id ? { ...item, checked: !item.checked } : item,
+              ),
+            )
+          }
+          onChangeChecklistText={(id, text) =>
+            setEditableChecklist((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, text } : item)),
+            )
+          }
+          onChangeBriefField={(key, val) =>
+            setEditableBrief((prev) => (prev ? { ...prev, [key]: val } : prev))
+          }
+          onCopyChecklist={handleCopyChecklist}
+          onCopyBrief={handleCopyBrief}
+          copiedChecklist={copiedChecklist}
+          copiedBrief={copiedBrief}
+          highlightSection={demoActive && demoStep === 4}
+        />
+
+        {/* Section 3: Questions for the client */}
+        <QuestionsSection
+          questions={editableQuestions}
+          hasResult={Boolean(displayedResult)}
+          onToggleInclude={(id) =>
+            setEditableQuestions((prev) =>
+              prev.map((q) => (q.id === id ? { ...q, included: !q.included } : q)),
+            )
+          }
+          onChangeQuestion={(id, value) =>
+            setEditableQuestions((prev) =>
+              prev.map((q) => (q.id === id ? { ...q, question: value } : q)),
+            )
+          }
+          onCopyAllQuestions={handleCopyAllQuestions}
+          onCopyClientMessage={handleCopyClientMessage}
+          copiedQuestions={copiedQuestions}
+          copiedMessage={copiedMessage}
+          animateCopyMessage={demoActive && demoAnimateCopy}
+          highlightSection={demoActive && (demoStep === 5 || demoStep === 6)}
+        />
+
+        {/* Section 4: Got a reply? Update the brief */}
+        {displayedResult && !demoActive && (
+          <ReplyUpdateSection
+            replyText={replyText}
+            onChangeReplyText={setReplyText}
+            onReplyUpdate={() => runAnalysis(true)}
+            isLoading={isLoading}
+            whatChanged={displayedResult.whatChanged}
+            currentVersion={displayedResult.version}
+            hasV2={Boolean(resultV2)}
+            activeVersion={activeVersion}
+            onSwitchVersion={handleSwitchVersion}
+          />
+        )}
 
         <HowToUseSection />
       </main>

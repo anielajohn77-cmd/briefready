@@ -1,4 +1,4 @@
-export type ReviewStatus = 'confirmed' | 'unclear' | 'missing';
+export type ReviewStatus = 'clear' | 'unclear' | 'missing';
 
 export type ProjectType =
   | 'web'
@@ -20,14 +20,16 @@ export type UniversalFieldKey =
 
 export interface ReviewItem {
   id: string;
-  field: string;
+  point: string;
   universalKey?: UniversalFieldKey | null;
   status: ReviewStatus;
   quote: string;
   secondaryQuote?: string;
-  reason: string;
+  why: string;
+  question?: string;
+  questionPriority?: 1 | 2 | 3;
+  actionLabel?: string;
   isContradiction?: boolean;
-  isVagueWord?: boolean;
   quoteVerified?: boolean;
   quoteSource?: 'original' | 'reply';
   secondaryQuoteSource?: 'original' | 'reply';
@@ -37,7 +39,7 @@ export interface ReviewItem {
 export interface BriefFields {
   project: string;
   deliverables: string;
-  scopeQuantity: string;
+  scope: string;
   requirements: string;
   deadline: string;
   budget: string;
@@ -46,11 +48,14 @@ export interface BriefFields {
   definitionOfDone: string;
 }
 
-export interface DeliverableChecklistItem {
+export type ChecklistGroup = 'must_have' | 'needs_confirmation' | 'still_to_decide';
+
+export interface ChecklistItem {
   id: string;
+  group: ChecklistGroup;
   text: string;
   checked: boolean;
-  sourceQuote: string;
+  sourceQuote?: string;
 }
 
 export interface QuestionItem {
@@ -58,6 +63,7 @@ export interface QuestionItem {
   priority: 1 | 2 | 3;
   question: string;
   resolvesField: string;
+  included: boolean;
   isProjectTypeSpecific?: boolean;
 }
 
@@ -80,7 +86,7 @@ export interface AnalysisResult {
   languageNote?: string;
   items: ReviewItem[];
   brief: BriefFields;
-  deliverablesChecklist: DeliverableChecklistItem[];
+  checklist: ChecklistItem[];
   questions: QuestionItem[];
   whatChanged?: ChangeLogItem[];
   verification: VerificationSummary;
@@ -101,9 +107,9 @@ export interface HighlightSpan {
   start: number;
   end: number;
   itemId: string;
-  status: 'confirmed' | 'unclear';
+  status: 'clear' | 'unclear';
   quote: string;
-  field: string;
+  point: string;
 }
 
 export interface TextSegment {
